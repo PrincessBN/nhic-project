@@ -1,0 +1,170 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>HIC Liberia Dashboard</title>
+    <style>
+      body {
+        font-family: Arial;
+        max-width: 900px;
+        margin: 20px auto;
+        padding: 0 15px;
+      }
+      h1 {
+        color: #0b4f6c;
+      }
+      select,
+      button {
+        padding: 8px;
+        margin: 5px;
+        font-size: 16px;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        margin-top: 15px;
+      }
+      th,
+      td {
+        border: 1px solid #ddd;
+        padding: 8px;
+        text-align: left;
+      }
+      th {
+        background: #0b4f6c;
+        color: white;
+      }
+      .good {
+        color: green;
+        font-weight: bold;
+      }
+      .bad {
+        color: red;
+        font-weight: bold;
+      }
+      .card {
+        background: #f4f8fa;
+        padding: 15px;
+        border-radius: 8px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>🇱🇷 HIC Liberia - District Dashboard</h1>
+    <div class="card">
+      <label>Indicator:</label>
+      <select id="indicator"></select>
+      <label>Period:</label>
+      <select id="period">
+        <option>202611</option>
+        <option>202610</option>
+        <option>202609</option>
+        <option>202608</option>
+        <option>202607</option>
+        <option>202606</option>
+        <option>202605</option>
+        <option>202604</option>
+        <option>202603</option>
+        <option>202602</option>
+        <option>202601</option>
+        <option>202512</option>
+      </select>
+      <button onclick="loadData()">Load Data</button>
+      <p id="status">Loading indicators...</p>
+    </div>
+
+    <table>
+      <thead>
+        <tr>
+          <th>District</th>
+          <th>Value</th>
+          <th>Completeness</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+
+    <script>
+      const API = "http://127.0.0.1:8000";
+
+      async function loadIndicators() {
+        try {
+          const r = await fetch(`${API}/indicators`);
+          const data = await r.json();
+          const sel = document.getElementById("indicator");
+          // FIX: handle both ["ANC 1 Coverage"] and [{name, code}]
+          sel.innerHTML = data
+            .map((d) => {
+              const name = typeof d === "string" ? d : d.name;
+              const code =
+                typeof d === "string" || !d.code ? "" : ` (${d.code})`;
+              return `<option value="${name}">${name}${code}</option>`;
+            })
+            .join("");
+          document.getElementById("status").textContent =
+            "Ready - select indicator and Load Data";
+          loadData();
+        } catch (e) {
+          document.getElementById("status").textContent =
+            "Could not reach API at http://127.0.0.1:8000 - is Task 2 running? " +
+            e;
+        }
+      }
+
+      async function loadData() {
+        const ind = document.getElementById("indicator").value;
+        const period = document.getElementById("period").value;
+        document.getElementById("status").textContent =
+          `Loading ${ind} - ${period}...`;
+        const [dRes, cRes] = await Promise.all([
+          fetch(
+            `${API}/data?indicator=${encodeURIComponent(ind)}&period=${period}&level=district`,
+          ),
+          fetch(`${API}/completeness?period=${period}`),
+        ]);
+        const dData = await dRes.json();
+        const cData = await cRes.json();
+
+        // FIX: robust completeness - try many possible field names
+        const compMap = {};
+        const list = Array.isArray(cData)
+          ? cData
+          : cData.districts || cData.data || [];
+        list.forEach((c) => {
+          const district = c.district || c.org_unit || c.ou || c.name;
+          let pct =
+            c.completeness ??
+            c.completeness_pct ??
+            c.pct ??
+            c.percent ??
+            c.completeness_percent;
+          if (pct === undefined) {
+            const key = Object.keys(c).find(
+              (k) =>
+                k.toLowerCase().includes("complet") ||
+                k.toLowerCase().includes("percent"),
+            );
+            pct = key ? c[key] : 0;
+          }
+          if (district) compMap[district] = Number(pct);
+        });
+
+        const rows = (Array.isArray(dData) ? dData : dData.data || [])
+          .map((row) => {
+            const district = row.district || row.org_unit || row.ou || "-";
+            const value = row.value ?? row.data ?? "-";
+            const comp = compMap[district] ?? 0;
+            const ok = comp >= 80;
+            return `<tr><td>${district}</td><td>${value}</td><td>${comp}%</td><td class="${ok ? "good" : "bad"}">${ok ? "✅ Above 80%" : "🔴 Below 80%"}</td></tr>`;
+          })
+          .join("");
+        document.getElementById("rows").innerHTML =
+          rows || "<tr><td colspan=4>No data for this period</td></tr>";
+        document.getElementById("status").textContent =
+          `Showing ${Array.isArray(dData) ? dData.length : 0} districts for ${ind} - ${period}`;
+      }
+      loadIndicators();
+    </script>
+  </body>
+</html>
